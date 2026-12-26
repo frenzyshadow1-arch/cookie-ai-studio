@@ -2,13 +2,16 @@ package com.cookieaistudio.app.ui
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.os.Message
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,24 +24,36 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -50,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.cookieaistudio.app.core.AdFilter
 import com.cookieaistudio.app.core.CookieParser
 import com.cookieaistudio.app.core.DetectedWebMedia
 import com.cookieaistudio.app.core.SiteSession
@@ -57,13 +73,14 @@ import com.cookieaistudio.app.core.VideoDetectorScripts
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import com.google.gson.reflect.TypeToken
+import java.io.ByteArrayInputStream
 
 /**
- * Injects the active session's cookies cleanly into Android's CookieManager before loading
- * the target URL. Provides:
- * - Non-bypassing prompt fill/send composer bar
- * - Passive <video> detector button
- * - Clear login/verification notice banner
+ * Clean distraction-free Web Tools viewer with:
+ * - Domain-scoped session cookie injection
+ * - Quick Tool Links strip (e.g., Veo Video, Photo to Video, All Tools, Home)
+ * - Clean View Ad/Popup Blocker (blocks third-party ad/tracker domains & popup windows)
+ * - Inline Captured Results sheet (spots generated photos & videos on the page!)
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -71,14 +88,19 @@ fun WebSessionView(
     session: SiteSession,
     targetUrl: String,
     desktopMode: Boolean,
+    blockAds: Boolean,
+    blockedAdsCount: Int,
     reloadToken: Int,
     pageNotice: String?,
-    detectedCount: Int,
+    detectedMedia: List<DetectedWebMedia>,
+    onSelectToolUrl: (String) -> Unit,
     onDetectedMedia: (List<DetectedWebMedia>) -> Unit,
+    onSaveCapturedMedia: (DetectedWebMedia) -> Unit,
     onPageNotice: (String?) -> Unit,
+    onAdBlocked: () -> Unit,
     onToggleDesktop: () -> Unit,
+    onToggleBlockAds: () -> Unit,
     onClearCookies: () -> Unit,
-    onOpenDetectedSheet: () -> Unit,
     onStatusMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -87,15 +109,40 @@ fun WebSessionView(
     var currentUrl by remember(targetUrl) { mutableStateOf(CookieParser.normalizeBaseUrl(targetUrl)) }
     var promptDraft by remember { mutableStateOf("") }
     var lastLoadedKey by remember { mutableStateOf("") }
+    var showMediaSheet by remember { mutableStateOf(false) }
     val gson = remember { Gson() }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Compact browser toolbar
-        Surface(color = SurfaceDark, tonalElevation = 2.dp) {
+        // Quick Tool Links strip (e.g. Veo Video, Photo to Video, All Tools, Home)
+        if (session.toolLinks.isNotEmpty()) {
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(SurfaceDark)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(session.toolLinks) { tool ->
+                    val selected = currentUrl.trimEnd('/') == tool.url.trimEnd('/')
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSelectToolUrl(tool.url) },
+                        label = { Text(tool.label, style = MaterialTheme.typography.labelSmall) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AccentPeach,
+                            selectedLabelColor = AccentPeachText
+                        )
+                    )
+                }
+            }
+        }
+
+        // Toolbar with Clean View Shield, Scan Results, Desktop Toggle
+        Surface(color = SurfaceDark) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = { webViewRef?.goBack() }, modifier = Modifier.size(34.dp)) {
@@ -111,13 +158,28 @@ fun WebSessionView(
                     maxLines = 1,
                     modifier = Modifier
                         .weight(1f)
-                        .padding(horizontal = 6.dp)
+                        .padding(horizontal = 4.dp)
                 )
+                IconButton(onClick = onToggleBlockAds, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        Icons.Default.Shield,
+                        contentDescription = "Toggle ad/popup filter",
+                        tint = if (blockAds) AccentGreen else TextMuted
+                    )
+                }
+                if (blockAds && blockedAdsCount > 0) {
+                    Text(
+                        "$blockedAdsCount",
+                        color = AccentGreen,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
                 IconButton(onClick = onToggleDesktop, modifier = Modifier.size(34.dp)) {
                     Icon(
-                        imageVector = if (desktopMode) Icons.Default.Computer else Icons.Default.PhoneAndroid,
-                        contentDescription = "Toggle Desktop User Agent",
-                        tint = if (desktopMode) AccentCyan else TextSecondary
+                        if (desktopMode) Icons.Default.Computer else Icons.Default.PhoneAndroid,
+                        contentDescription = "Desktop Mode",
+                        tint = if (desktopMode) AccentPeach else TextSecondary
                     )
                 }
                 IconButton(
@@ -126,9 +188,9 @@ fun WebSessionView(
                             val parsed = parseDetectedMedia(raw, gson)
                             if (parsed.isNotEmpty()) {
                                 onDetectedMedia(parsed)
-                                onOpenDetectedSheet()
+                                showMediaSheet = true
                             } else {
-                                onStatusMessage("No <video> or MP4 links found on this page yet.")
+                                onStatusMessage("No generated photos or videos detected on this page yet.")
                             }
                         }
                     },
@@ -136,12 +198,12 @@ fun WebSessionView(
                 ) {
                     Icon(
                         Icons.Default.VideoLibrary,
-                        contentDescription = "Scan videos",
-                        tint = if (detectedCount > 0) AccentGreen else TextSecondary
+                        contentDescription = "Capture generated photos/videos",
+                        tint = if (detectedMedia.isNotEmpty()) AccentPeach else TextSecondary
                     )
                 }
                 IconButton(onClick = onClearCookies, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Default.DeleteSweep, contentDescription = "Clear WebView cookies", tint = AccentAmber)
+                    Icon(Icons.Default.DeleteSweep, contentDescription = "Clear cookies", tint = AccentAmberSoft)
                 }
             }
         }
@@ -152,7 +214,7 @@ fun WebSessionView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(2.dp),
-                color = AccentCyan,
+                color = AccentPeach,
                 trackColor = BgDark
             )
         }
@@ -161,21 +223,20 @@ fun WebSessionView(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(AccentAmber.copy(alpha = 0.16f))
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .background(AccentAmberSoft.copy(alpha = 0.14f))
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
             ) {
-                Text(
-                    text = pageNotice,
-                    color = AccentAmber,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium
-                )
+                Text(pageNotice, color = AccentAmberSoft, style = MaterialTheme.typography.labelSmall)
             }
         }
 
-        // Embedded WebView with session cookies injected
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            val loadKey = "${session.id}|$targetUrl|$desktopMode|$reloadToken"
+        // Embedded WebView
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            val loadKey = "${session.id}|$targetUrl|$desktopMode|$blockAds|$reloadToken"
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
@@ -186,8 +247,9 @@ fun WebSessionView(
                         )
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
-                        settings.databaseEnabled = true
                         settings.mediaPlaybackRequiresUserGesture = false
+                        settings.setSupportMultipleWindows(true)
+                        settings.javaScriptCanOpenWindowsAutomatically = false
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                         settings.useWideViewPort = true
                         settings.loadWithOverviewMode = true
@@ -203,13 +265,46 @@ fun WebSessionView(
                             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                 progress = newProgress
                             }
+
+                            override fun onCreateWindow(
+                                view: WebView?,
+                                isDialog: Boolean,
+                                isUserGesture: Boolean,
+                                resultMsg: Message?
+                            ): Boolean {
+                                // Block unwanted popup windows when Clean View ad filter is active
+                                if (blockAds) {
+                                    onAdBlocked()
+                                    return false
+                                }
+                                return super.onCreateWindow(view, isDialog, isUserGesture, resultMsg)
+                            }
                         }
 
                         webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(
                                 view: WebView?,
                                 request: WebResourceRequest?
-                            ): Boolean = false
+                            ): Boolean {
+                                val reqUrl = request?.url?.toString().orEmpty()
+                                if (blockAds && AdFilter.shouldBlockUrl(reqUrl, currentUrl)) {
+                                    onAdBlocked()
+                                    return true
+                                }
+                                return false
+                            }
+
+                            override fun shouldInterceptRequest(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): WebResourceResponse? {
+                                val reqUrl = request?.url?.toString().orEmpty()
+                                if (blockAds && AdFilter.shouldBlockUrl(reqUrl, currentUrl)) {
+                                    onAdBlocked()
+                                    return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+                                }
+                                return super.shouldInterceptRequest(view, request)
+                            }
 
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                 if (!url.isNullOrBlank()) currentUrl = url
@@ -217,9 +312,11 @@ fun WebSessionView(
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 if (!url.isNullOrBlank()) currentUrl = url
+                                if (blockAds) {
+                                    view?.evaluateJavascript(AdFilter.CLEAN_VIEW_JS, null)
+                                }
                                 view?.evaluateJavascript(VideoDetectorScripts.CHECK_PAGE_STATUS_JS) { raw ->
-                                    val notice = parsePageStatusNotice(raw)
-                                    onPageNotice(notice)
+                                    onPageNotice(parsePageStatusNotice(raw))
                                 }
                                 view?.evaluateJavascript(VideoDetectorScripts.DETECT_VIDEOS_JS) { raw ->
                                     val parsed = parseDetectedMedia(raw, gson)
@@ -250,21 +347,29 @@ fun WebSessionView(
             )
         }
 
-        // Quick prompt helper bar for sending typed text into the visible web composer
-        Surface(color = SurfaceDark, tonalElevation = 4.dp) {
+        // Quick prompt bar
+        Surface(color = SurfaceDark) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedTextField(
                     value = promptDraft,
                     onValueChange = { promptDraft = it },
-                    placeholder = { Text("Paste prompt to active web box...", style = MaterialTheme.typography.bodySmall) },
+                    placeholder = { Text("Type prompt for active tool...", color = TextMuted, style = MaterialTheme.typography.bodySmall) },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = InputBg,
+                        unfocusedContainerColor = InputBg,
+                        focusedBorderColor = AccentPeach,
+                        unfocusedBorderColor = BorderSubtle,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    ),
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.weight(1f)
                 )
                 Button(
@@ -276,26 +381,68 @@ fun WebSessionView(
                             when {
                                 raw?.contains("SUBMITTED") == true || raw?.contains("ENTER_SENT") == true -> {
                                     promptDraft = ""
-                                    onStatusMessage("Prompt sent to web page.")
+                                    onStatusMessage("Prompt sent to tool!")
                                 }
                                 raw?.contains("NO_INPUT") == true -> {
-                                    onStatusMessage("No visible prompt box found on this page.")
+                                    onStatusMessage("Tap inside the site's prompt box directly.")
                                 }
-                                else -> {
-                                    onStatusMessage("Prompt filled — review and press Send on the page.")
-                                }
+                                else -> onStatusMessage("Prompt filled — tap Generate on the page.")
                             }
                         }
                     },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentCyan)
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentPeach, contentColor = AccentPeachText),
+                    shape = RoundedCornerShape(10.dp)
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send to page", modifier = Modifier.size(18.dp))
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Send")
+                    Text("Send", fontWeight = FontWeight.Bold)
                 }
             }
         }
+    }
+
+    if (showMediaSheet) {
+        AlertDialog(
+            onDismissRequest = { showMediaSheet = false },
+            containerColor = SurfaceDark,
+            title = { Text("Captured Photos & Videos (${detectedMedia.size})", color = TextPrimary) },
+            text = {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(detectedMedia, key = { it.url }) { media ->
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = InputBg),
+                            border = BorderStroke(1.dp, BorderSubtle),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "${if (media.isImage) "PHOTO" else "VIDEO"} • ${media.label}",
+                                        color = TextPrimary,
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                    Text(media.url, color = TextSecondary, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                }
+                                IconButton(onClick = {
+                                    onSaveCapturedMedia(media)
+                                    showMediaSheet = false
+                                }) {
+                                    Icon(Icons.Default.Download, contentDescription = "Save to Create feed", tint = AccentPeach)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMediaSheet = false }) { Text("Close", color = AccentPeach) }
+            }
+        )
     }
 }
 
@@ -304,7 +451,6 @@ private fun injectCookiesIntoWebView(session: SiteSession, targetUrl: String) {
     val matched = CookieParser.matchingCookies(session.cookies, targetUrl)
     val baseOrigin = CookieParser.normalizeBaseUrl(targetUrl)
 
-    // Inject only cookies matching the target domain (or blank-domain cookies assigned to this session URL).
     val unbound = session.cookies.filter { !it.isExpired() && it.domain.isBlank() }
     val scoped = (matched + unbound).distinctBy { "${it.domain}|${it.path}|${it.name}" }
     scoped.forEach { cookie ->
@@ -339,8 +485,8 @@ private fun parsePageStatusNotice(rawEval: String?): String? {
         val challenge = obj.get("challengeLike")?.asBoolean ?: false
         val login = obj.get("loginLike")?.asBoolean ?: false
         when {
-            challenge -> "Verification / CAPTCHA detected. This app never bypasses checks — complete verification normally or use an API key."
-            login -> "Page looks like a login screen. Cookies may be expired, missing HttpOnly cookies, or bound to a different domain."
+            challenge -> "Verification / CAPTCHA shown — complete it normally (this app does not bypass verification checks)."
+            login -> "Page looks like a login screen. Check your cookie or refresh it."
             else -> null
         }
     }.getOrNull()

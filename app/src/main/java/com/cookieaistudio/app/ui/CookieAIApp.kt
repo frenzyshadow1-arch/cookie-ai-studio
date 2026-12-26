@@ -5,15 +5,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Cookie
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -62,9 +62,9 @@ fun CookieAIApp(viewModel: AppViewModel) {
                         val active = uiState.activeSession
                         if (active != null) {
                             Text(
-                                "${active.name} • ${active.activeCookieCount()} cookie(s)",
+                                "${active.effectiveProviderTitle} · ${active.name} (P${active.priority})",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = AccentCyan
+                                color = AccentPeach
                             )
                         }
                     }
@@ -73,29 +73,33 @@ fun CookieAIApp(viewModel: AppViewModel) {
         },
         bottomBar = {
             NavigationBar(containerColor = SurfaceDark) {
+                val itemColors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = AccentPeachText,
+                    selectedTextColor = AccentPeach,
+                    indicatorColor = AccentPeach,
+                    unselectedIconColor = TextSecondary,
+                    unselectedTextColor = TextSecondary
+                )
                 NavigationBarItem(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Default.Cookie, contentDescription = "Sessions") },
-                    label = { Text("Sessions") }
+                    colors = itemColors,
+                    icon = { Icon(Icons.Default.Cookie, contentDescription = "Providers") },
+                    label = { Text("Providers") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.ChatBubble, contentDescription = "Chat") },
-                    label = { Text("Chat") }
+                    colors = itemColors,
+                    icon = { Icon(Icons.Default.AutoAwesome, contentDescription = "Create") },
+                    label = { Text("Create") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.VideoLibrary, contentDescription = "Video") },
-                    label = { Text("Video") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 },
-                    icon = { Icon(Icons.Default.Tune, contentDescription = "Adapters") },
-                    label = { Text("Adapters") }
+                    colors = itemColors,
+                    icon = { Icon(Icons.Default.OpenInBrowser, contentDescription = "Web Tools") },
+                    label = { Text("Web Tools") }
                 )
             }
         }
@@ -106,49 +110,74 @@ fun CookieAIApp(viewModel: AppViewModel) {
                 .padding(padding)
         ) {
             when (selectedTab) {
-                0 -> SessionsScreen(
+                0 -> ProvidersScreen(
                     uiState = uiState,
-                    onPreviewCookies = viewModel::previewCookies,
-                    onSaveSession = viewModel::createOrSaveSession,
-                    onSelectSession = viewModel::selectSession,
-                    onDeleteSession = viewModel::deleteSession,
-                    onOpenChatTab = { selectedTab = 1 },
+                    onOpenAddModal = viewModel::openAddCookieModal,
+                    onSelectAndOpenTools = { session ->
+                        viewModel.selectSession(session.id, session.effectiveVideoPageUrl)
+                        selectedTab = 2
+                    },
+                    onSelectAndOpenCreate = { session ->
+                        viewModel.selectSession(session.id)
+                        selectedTab = 1
+                    },
+                    onCheckAccount = viewModel::checkSavedSession,
+                    onToggleEnabled = viewModel::toggleSessionEnabled,
+                    onDeleteAccount = viewModel::deleteSession,
                     onWipeAll = viewModel::wipeAllData
                 )
-                1 -> ChatScreen(
+                1 -> StudioScreen(
                     uiState = uiState,
-                    onSendChat = viewModel::sendChat,
-                    onFetchModels = viewModel::fetchModels,
-                    onSelectModel = viewModel::setSelectedModel,
-                    onClearChat = viewModel::clearActiveChat,
-                    onDetectedMedia = viewModel::onDetectedWebMedia,
-                    onPageNotice = viewModel::setWebPageNotice,
-                    onToggleDesktop = viewModel::toggleWebDesktopMode,
-                    onClearWebCookies = viewModel::clearWebViewCookies,
-                    onToast = viewModel::showToast,
-                    onGoVideoTab = { selectedTab = 2 }
-                )
-                2 -> VideoScreen(
-                    uiState = uiState,
-                    onGenerateVideo = viewModel::generateVideo,
-                    onCancelVideo = viewModel::cancelVideoGeneration,
-                    onSaveDetectedMedia = viewModel::saveDetectedWebVideo,
-                    onShareVideo = viewModel::shareVideo,
-                    onDeleteVideo = viewModel::deleteVideo,
-                    onDetectedMedia = viewModel::onDetectedWebMedia,
-                    onPageNotice = viewModel::setWebPageNotice,
-                    onToggleDesktop = viewModel::toggleWebDesktopMode,
-                    onClearWebCookies = viewModel::clearWebViewCookies,
+                    onSelectKind = viewModel::setSelectedKind,
+                    onGenerate = viewModel::generateInStudio,
+                    onCancel = viewModel::cancelGeneration,
+                    onShare = viewModel::shareFeedMedia,
+                    onDelete = viewModel::deleteFeedItem,
+                    onClearFeed = viewModel::clearActiveFeed,
+                    onOpenWebTools = { selectedTab = 2 },
                     onToast = viewModel::showToast
                 )
-                3 -> AdaptersScreen(
-                    uiState = uiState,
-                    onSaveChatAdapter = viewModel::updateChatAdapter,
-                    onSaveVideoAdapter = viewModel::updateVideoAdapter,
-                    onImportCurl = viewModel::applyCurlToSession,
-                    onRunDiagnostic = viewModel::runDiagnostic
-                )
+                2 -> {
+                    val active = uiState.activeSession
+                    if (active != null) {
+                        WebSessionView(
+                            session = active,
+                            targetUrl = uiState.webCurrentToolUrl.ifBlank { active.effectiveVideoPageUrl },
+                            desktopMode = uiState.webDesktopMode,
+                            blockAds = uiState.webBlockAds,
+                            blockedAdsCount = uiState.blockedAdsCount,
+                            reloadToken = uiState.webReloadToken,
+                            pageNotice = uiState.webPageNotice,
+                            detectedMedia = uiState.detectedWebMedia,
+                            onSelectToolUrl = viewModel::openToolUrl,
+                            onDetectedMedia = viewModel::onDetectedWebMedia,
+                            onSaveCapturedMedia = { media ->
+                                viewModel.saveDetectedMediaToFeed(media)
+                                selectedTab = 1
+                            },
+                            onPageNotice = viewModel::setWebPageNotice,
+                            onAdBlocked = viewModel::onAdBlocked,
+                            onToggleDesktop = viewModel::toggleWebDesktopMode,
+                            onToggleBlockAds = viewModel::toggleWebBlockAds,
+                            onClearCookies = viewModel::clearWebViewCookies,
+                            onStatusMessage = viewModel::showToast
+                        )
+                    }
+                }
             }
         }
+    }
+
+    // Screenshot-style "Add session cookie" modal
+    if (uiState.modalOpen && uiState.modalTemplate != null) {
+        AddCookieModal(
+            template = uiState.modalTemplate!!,
+            editing = uiState.modalEditingId != null,
+            checkState = uiState.modalCheck,
+            onDismiss = viewModel::closeModal,
+            onCheckCookie = viewModel::checkCookieLive,
+            onSaveSingle = viewModel::saveSingleCookieFromModal,
+            onSaveBulk = viewModel::saveBulkCookiesFromModal
+        )
     }
 }

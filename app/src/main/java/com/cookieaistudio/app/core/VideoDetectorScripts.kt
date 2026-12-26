@@ -5,11 +5,10 @@ import com.google.gson.Gson
 /**
  * Non-bypassing client-side JavaScript snippets used strictly inside the user's own
  * WebView session for:
- * 1. Detecting visible <video> elements so generated videos can be previewed/saved.
- * 2. Filling a user-typed prompt into the currently visible chat/video composer box.
+ * 1. Detecting visible <video> and generated large <img> elements so results can be
+ *    viewed/saved inline.
+ * 2. Filling a user-typed prompt into the currently visible composer box.
  * 3. Checking whether the current page shows a login form or verification notice.
- *
- * These scripts NEVER bypass authentication, CAPTCHAs, paywalls, or anti-bot checks.
  */
 object VideoDetectorScripts {
 
@@ -20,36 +19,46 @@ object VideoDetectorScripts {
             try {
                 var results = [];
                 var seen = {};
-                function addUrl(url, mime, label) {
+                function addMedia(url, mime, label, isImage) {
                     if (!url || typeof url !== 'string') return;
                     if (seen[url]) return;
-                    if (url.indexOf('http://') === 0 || url.indexOf('https://') === 0 || url.indexOf('blob:') === 0) {
+                    if (url.indexOf('http://') === 0 || url.indexOf('https://') === 0 || url.indexOf('blob:') === 0 || url.indexOf('data:image/') === 0) {
                         seen[url] = true;
                         results.push({
                             url: url,
-                            mimeType: mime || 'video/mp4',
-                            label: label || document.title || 'Detected Video',
-                            isBlob: url.indexOf('blob:') === 0
+                            mimeType: mime || (isImage ? 'image/png' : 'video/mp4'),
+                            label: label || document.title || (isImage ? 'Generated Photo' : 'Generated Video'),
+                            isBlob: url.indexOf('blob:') === 0,
+                            isImage: !!isImage
                         });
                     }
                 }
                 var videos = document.querySelectorAll('video');
                 for (var i = 0; i < videos.length; i++) {
                     var v = videos[i];
-                    addUrl(v.currentSrc || v.src, 'video/mp4', v.getAttribute('aria-label') || ('Video ' + (i + 1)));
+                    addMedia(v.currentSrc || v.src, 'video/mp4', v.getAttribute('aria-label') || ('Video ' + (i + 1)), false);
                     var sources = v.querySelectorAll('source');
                     for (var j = 0; j < sources.length; j++) {
-                        addUrl(sources[j].src, sources[j].type || 'video/mp4', 'Video ' + (i + 1));
+                        addMedia(sources[j].src, sources[j].type || 'video/mp4', 'Video ' + (i + 1), false);
                     }
                 }
                 var links = document.querySelectorAll('a[href]');
                 for (var k = 0; k < links.length; k++) {
                     var href = links[k].href || '';
                     if (/\.(mp4|webm|mov)(\?|$)/i.test(href)) {
-                        addUrl(href, 'video/mp4', (links[k].innerText || '').trim().slice(0, 40) || 'Video Link');
+                        addMedia(href, 'video/mp4', (links[k].innerText || '').trim().slice(0, 40) || 'Video Link', false);
                     }
                 }
-                return JSON.stringify(results.slice(0, 20));
+                var imgs = document.querySelectorAll('img');
+                for (var m = 0; m < imgs.length; m++) {
+                    var img = imgs[m];
+                    var rect = img.getBoundingClientRect();
+                    var src = img.currentSrc || img.src || '';
+                    if (rect.width >= 220 && rect.height >= 220 && !/logo|icon|avatar|badge|emoji/i.test((img.alt || '') + src)) {
+                        addMedia(src, 'image/png', (img.alt || '').trim().slice(0, 40) || ('Photo ' + (m + 1)), true);
+                    }
+                }
+                return JSON.stringify(results.slice(0, 24));
             } catch (e) {
                 return '[]';
             }

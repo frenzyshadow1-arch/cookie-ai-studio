@@ -3,6 +3,7 @@ package com.cookieaistudio.app.data
 import com.cookieaistudio.app.core.ChatAdapterConfig
 import com.cookieaistudio.app.core.CookieParser
 import com.cookieaistudio.app.core.DiagnosticReport
+import com.cookieaistudio.app.core.ImageAdapterConfig
 import com.cookieaistudio.app.core.JsonPathExtractor
 import com.cookieaistudio.app.core.ResponseMode
 import com.cookieaistudio.app.core.ResponseParser
@@ -22,11 +23,22 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.net.URI
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 data class ChatApiResult(
     val ok: Boolean,
     val replyText: String,
+    val statusCode: Int? = null,
+    val latencyMs: Long = 0L,
+    val errorMessage: String? = null,
+    val rawDebug: String = ""
+)
+
+data class ImageApiResult(
+    val ok: Boolean,
+    val remoteImageUrl: String? = null,
+    val downloadedFile: File? = null,
     val statusCode: Int? = null,
     val latencyMs: Long = 0L,
     val errorMessage: String? = null,
@@ -94,7 +106,6 @@ class ApiClient(
                 builder.header(k, TemplateEngine.renderPlain(v, vars))
             }
         }
-        // SessionCookieJar injects the domain-matched Cookie header automatically on execute.
         return matchedCookies.size to matchedCookies.map { it.name }
     }
 
@@ -108,6 +119,10 @@ class ApiClient(
                     errorMessage = "Please enter a valid Site URL first."
                 )
             }
+            val missingReq = if (session.requiredCookieName.isNotBlank() && !session.hasRequiredCookie(clockEpochSec())) {
+                session.requiredCookieName
+            } else null
+
             val (client, _) = buildHttpClient(session)
             val start = System.currentTimeMillis()
             try {
@@ -120,14 +135,16 @@ class ApiClient(
                     val (loginWall, challenge) = ResponseParser.looksLikeLoginOrChallenge(
                         finalUrl, resp.code, bodyPreview
                     )
+                    val ok = resp.isSuccessful && !loginWall && !challenge && missingReq == null
                     DiagnosticReport(
                         url = url,
-                        ok = resp.isSuccessful && !loginWall && !challenge,
+                        ok = ok,
                         statusCode = resp.code,
                         latencyMs = latency,
                         contentType = resp.header("Content-Type").orEmpty(),
                         cookiesSentCount = cookieCount,
                         cookieNamesSent = cookieNames,
+                        missingRequiredCookie = missingReq,
                         redirectedTo = if (finalUrl != url) finalUrl else null,
                         looksLikeLoginWall = loginWall,
                         looksLikeChallenge = challenge,
@@ -139,6 +156,7 @@ class ApiClient(
                     url = url,
                     ok = false,
                     latencyMs = System.currentTimeMillis() - start,
+                    missingRequiredCookie = missingReq,
                     errorMessage = e.message ?: e.javaClass.simpleName
                 )
             }
@@ -184,7 +202,7 @@ class ApiClient(
             return@withContext ChatApiResult(
                 ok = false,
                 replyText = "",
-                errorMessage = "Chat endpoint URL is not configured. Edit it in Adapters or switch to Web Mode."
+                errorMessage = "No Chat API URL set for '${session.effectiveProviderTitle}'. Use the Web Tools tab directly, or add an API URL in Advanced Settings."
             )
         }
 
@@ -193,7 +211,7 @@ class ApiClient(
         try {
             val vars = mapOf(
                 "prompt" to prompt,
-                "model" to model.ifBlank { adapter.defaultModel },
+                "model" to model.ifBlank { session.validationModel.ifBlank { adapter.defaultModel } },
                 "system" to adapter.systemPrompt
             )
             val method = adapter.method.uppercase().ifBlank { "POST" }
@@ -216,8 +234,8 @@ class ApiClient(
                         resp.request.url.toString(), resp.code, errBody
                     )
                     val hint = when {
-                        challenge -> "Verification/anti-bot challenge detected. Open Web Mode instead."
-                        loginWall || resp.code == 401 -> "Session cookie expired or unauthorized (HTTP ${resp.code})."
+                        challenge -> "Verification check detected on server. Open Web Tools tab instead."
+                        loginWall || resp.code == 401 -> "Cookie expired or unauthorized (HTTP ${resp.code})."
                         else -> "HTTP ${resp.code}: ${errBody.take(400)}"
                     }
                     return@withContext ChatApiResult(
@@ -261,7 +279,6 @@ class ApiClient(
                     val text = if (full.isNotEmpty()) {
                         full.toString()
                     } else {
-                        // Fallback in case endpoint returned plain JSON despite useStream=true
                         ResponseParser.extractChatText(rawPreview.toString(), adapter.copy(responseMode = ResponseMode.AUTO))
                     }
                     return@withContext ChatApiResult(
@@ -293,6 +310,121 @@ class ApiClient(
         }
     }
 
+    suspend fun generateImage(
+        session: SiteSession,
+        prompt: String,
+        model: String,
+        size: String = "1024x1024",
+        outputFileFactory: (extension: String) -> File
+    ): ImageApiResult = withContext(Dispatchers.IO) {
+        val adapter: ImageAdapterConfig = session.imageAdapter
+        val url = CookieParser.normalizeBaseUrl(adapter.endpointUrl)
+        if (url.isBlank()) {
+            return@withContext ImageApiResult(
+                ok = false,
+                errorMessage = "No Photo API URL set for '${session.effectiveProviderTitle}'. Use the Web Tools tab directly, or add an API URL in Advanced Settings."
+            )
+        }
+
+        val (client, _) = buildHttpClient(session)
+        val start = System.currentTimeMillis()
+        try {
+            val vars = mapOf(
+                "prompt" to prompt,
+                "model" to model.ifBlank { adapter.defaultModel },
+                "size" to size
+            )
+            val bodyJson = TemplateEngine.renderJson(adapter.bodyTemplate, vars)
+            val mediaType = (adapter.headers["Content-Type"] ?: "application/json").toMediaType()
+            val reqBuilder = Request.Builder()
+                .url(url)
+                .method(adapter.method.uppercase().ifBlank { "POST" }, bodyJson.toRequestBody(mediaType))
+            applyHeaders(reqBuilder, session, adapter.headers, url)
+
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                val ct = resp.header("Content-Type").orEmpty().lowercase()
+                if (!resp.isSuccessful) {
+                    val errBody = resp.body?.string().orEmpty()
+                    return@withContext ImageApiResult(
+                        ok = false,
+                        statusCode = resp.code,
+                        latencyMs = System.currentTimeMillis() - start,
+                        errorMessage = "HTTP ${resp.code}: ${errBody.take(350)}",
+                        rawDebug = errBody.take(2000)
+                    )
+                }
+
+                // Direct binary image bytes
+                if (ct.startsWith("image/") && resp.body != null) {
+                    val ext = when {
+                        ct.contains("jpeg") || ct.contains("jpg") -> "jpg"
+                        ct.contains("webp") -> "webp"
+                        else -> "png"
+                    }
+                    val target = outputFileFactory(ext)
+                    resp.body!!.byteStream().use { input ->
+                        FileOutputStream(target).use { output -> input.copyTo(output) }
+                    }
+                    return@withContext ImageApiResult(
+                        ok = true,
+                        downloadedFile = target,
+                        statusCode = resp.code,
+                        latencyMs = System.currentTimeMillis() - start
+                    )
+                }
+
+                val body = resp.body?.string().orEmpty()
+                val b64Candidate = listOf(adapter.imageBase64Path, "data[0].b64_json", "image_base64", "b64_json")
+                    .firstNotNullOfOrNull { p -> JsonPathExtractor.extractString(body, p) }
+
+                if (!b64Candidate.isNullOrBlank()) {
+                    val cleanB64 = b64Candidate.substringAfter("base64,", b64Candidate).trim()
+                    val bytes = Base64.getDecoder().decode(cleanB64)
+                    val ext = if (b64Candidate.contains("jpeg")) "jpg" else if (b64Candidate.contains("webp")) "webp" else "png"
+                    val target = outputFileFactory(ext)
+                    target.writeBytes(bytes)
+                    return@withContext ImageApiResult(
+                        ok = true,
+                        downloadedFile = target,
+                        statusCode = resp.code,
+                        latencyMs = System.currentTimeMillis() - start,
+                        rawDebug = body.take(800)
+                    )
+                }
+
+                val imageUrl = listOf(adapter.imageUrlPath, "data[0].url", "image_url", "output[0]", "url")
+                    .firstNotNullOfOrNull { p -> JsonPathExtractor.extractString(body, p) }
+                    ?.let { resolveRelativeUrl(url, it) }
+
+                if (imageUrl != null && (imageUrl.startsWith("http://") || imageUrl.startsWith("https://"))) {
+                    val dlFile = downloadMediaFile(client, session, imageUrl, outputFileFactory)
+                    return@withContext ImageApiResult(
+                        ok = true,
+                        remoteImageUrl = imageUrl,
+                        downloadedFile = dlFile,
+                        statusCode = resp.code,
+                        latencyMs = System.currentTimeMillis() - start,
+                        rawDebug = body.take(1200)
+                    )
+                }
+
+                ImageApiResult(
+                    ok = false,
+                    statusCode = resp.code,
+                    latencyMs = System.currentTimeMillis() - start,
+                    errorMessage = "Response did not include an image URL or base64 data.",
+                    rawDebug = body.take(1500)
+                )
+            }
+        } catch (e: Exception) {
+            ImageApiResult(
+                ok = false,
+                latencyMs = System.currentTimeMillis() - start,
+                errorMessage = e.message ?: e.javaClass.simpleName
+            )
+        }
+    }
+
     suspend fun generateVideo(
         session: SiteSession,
         prompt: String,
@@ -308,7 +440,7 @@ class ApiClient(
             return@withContext VideoApiResult(
                 ok = false,
                 status = "failed",
-                errorMessage = "Video submit endpoint is not configured. Configure it in Adapters or use Web Mode."
+                errorMessage = "No Video API URL set for '${session.effectiveProviderTitle}'. Use the Web Tools tab directly, or add an API URL in Advanced Settings."
             )
         }
 
@@ -344,9 +476,8 @@ class ApiClient(
                     )
                 }
 
-                // Direct binary video response
                 if (contentType.startsWith("video/") && resp.body != null) {
-                    onProgress("downloading", "Saving video stream...", null)
+                    onProgress("downloading", "Saving video...", null)
                     val ext = when {
                         contentType.contains("webm") -> "webm"
                         contentType.contains("quicktime") -> "mov"
@@ -375,7 +506,6 @@ class ApiClient(
                 }
             }
 
-            // Async job polling if submit returned a job ID
             if (videoUrl == null && !jobId.isNullOrBlank()) {
                 val pollTemplate = adapter.pollEndpointTemplate.ifBlank { "$submitUrl/{{job_id}}" }
                 val pollUrl = CookieParser.normalizeBaseUrl(
@@ -385,7 +515,7 @@ class ApiClient(
                 val failSet = adapter.failedStatuses.map { it.lowercase() }.toSet()
 
                 for (attempt in 1..adapter.maxPollAttempts.coerceIn(1, 200)) {
-                    onProgress("polling", "Rendering video (poll $attempt/${adapter.maxPollAttempts})...", jobId)
+                    onProgress("polling", "Rendering video ($attempt/${adapter.maxPollAttempts})...", jobId)
                     delay(adapter.pollIntervalMs.coerceIn(20L, 15_000L))
 
                     val pollReq = Request.Builder().url(pollUrl)
@@ -428,8 +558,6 @@ class ApiClient(
                                 errorMessage = errMsg,
                                 rawDebug = body.take(2000)
                             )
-                        } else if (candidateUrl != null && status in doneSet) {
-                            videoUrl = candidateUrl
                         }
                     }
 
@@ -443,7 +571,7 @@ class ApiClient(
                     remoteJobId = jobId,
                     status = "failed",
                     errorMessage = if (jobId == null) {
-                        "Response did not include a video URL or job ID. Check JSON paths in Adapters."
+                        "Response did not include a video URL or job ID."
                     } else {
                         "Video job '$jobId' timed out before returning a video URL."
                     },
@@ -451,7 +579,7 @@ class ApiClient(
                 )
             }
 
-            onProgress("downloading", "Downloading video with session cookies...", jobId)
+            onProgress("downloading", "Downloading video...", jobId)
             val dlFile = downloadMediaFile(client, session, videoUrl!!, outputFileFactory)
             VideoApiResult(
                 ok = true,
@@ -470,14 +598,22 @@ class ApiClient(
         }
     }
 
-    suspend fun downloadVideoWithSession(
+    suspend fun downloadMediaWithSession(
         session: SiteSession,
         mediaUrl: String,
         outputFileFactory: (extension: String) -> File
     ): Result<File> = withContext(Dispatchers.IO) {
         val (client, _) = buildHttpClient(session)
         runCatching {
-            downloadMediaFile(client, session, mediaUrl, outputFileFactory)
+            if (mediaUrl.startsWith("data:image/")) {
+                val b64 = mediaUrl.substringAfter("base64,", "").trim()
+                val ext = if (mediaUrl.contains("jpeg")) "jpg" else if (mediaUrl.contains("webp")) "webp" else "png"
+                val file = outputFileFactory(ext)
+                file.writeBytes(Base64.getDecoder().decode(b64))
+                file
+            } else {
+                downloadMediaFile(client, session, mediaUrl, outputFileFactory)
+            }
         }
     }
 
@@ -491,12 +627,15 @@ class ApiClient(
         applyHeaders(reqBuilder, session, emptyMap(), url)
         client.newCall(reqBuilder.build()).execute().use { resp ->
             if (!resp.isSuccessful || resp.body == null) {
-                throw IllegalStateException("Video download failed with HTTP ${resp.code}")
+                throw IllegalStateException("Media download failed with HTTP ${resp.code}")
             }
             val ct = resp.header("Content-Type").orEmpty().lowercase()
             val ext = when {
                 ct.contains("webm") || url.lowercase().contains(".webm") -> "webm"
                 ct.contains("quicktime") || url.lowercase().contains(".mov") -> "mov"
+                ct.contains("jpeg") || ct.contains("jpg") || url.lowercase().contains(".jpg") -> "jpg"
+                ct.contains("webp") || url.lowercase().contains(".webp") -> "webp"
+                ct.contains("png") || url.lowercase().contains(".png") -> "png"
                 else -> "mp4"
             }
             val file = outputFileFactory(ext)

@@ -2,6 +2,11 @@ package com.cookieaistudio.app.core
 
 import java.util.UUID
 
+data class ToolLink(
+    val label: String,
+    val url: String
+)
+
 data class ParsedCookie(
     val name: String,
     val value: String,
@@ -24,7 +29,7 @@ data class ParsedCookie(
             "session", "sess", "token", "auth", "jwt", "sid", "ssid",
             "login", "user", "access", "refresh", "csrf", "xsrf", "bearer",
             "connect.sid", "next-auth", "__secure-", "__host-", "clerk",
-            "supabase", "firebase", "id_token", "remember"
+            "supabase", "firebase", "id_token", "remember", "wordpress_logged_in"
         )
         return keywords.any { lower.contains(it) }
     }
@@ -87,6 +92,16 @@ data class ChatAdapterConfig(
     val useStream: Boolean = false
 )
 
+data class ImageAdapterConfig(
+    val endpointUrl: String = "",
+    val method: String = "POST",
+    val defaultModel: String = "default-image",
+    val bodyTemplate: String = """{"model":"{{model}}","prompt":"{{prompt}}","size":"{{size}}","n":1}""",
+    val headers: Map<String, String> = mapOf("Content-Type" to "application/json"),
+    val imageUrlPath: String = "data[0].url",
+    val imageBase64Path: String = "data[0].b64_json"
+)
+
 data class VideoAdapterConfig(
     val submitEndpointUrl: String = "",
     val submitMethod: String = "POST",
@@ -108,32 +123,84 @@ data class VideoAdapterConfig(
 
 data class SiteSession(
     val id: String = UUID.randomUUID().toString(),
+    val providerKey: String = "custom",
+    val providerTitle: String = "",
     val name: String,
     val baseUrl: String,
     val chatPageUrl: String = "",
+    val imagePageUrl: String = "",
     val videoPageUrl: String = "",
+    val requiredCookieName: String = "",
+    val validationModel: String = "",
+    val priority: Int = 1,
+    val enabled: Boolean = true,
+    val blockAds: Boolean = true,
+    val lastCheckOk: Boolean? = null,
+    val lastCheckMessage: String = "",
+    val lastCheckAtMs: Long? = null,
+    val toolLinks: List<ToolLink> = emptyList(),
     val cookies: List<ParsedCookie> = emptyList(),
     val extraHeaders: Map<String, String> = emptyMap(),
     val userAgent: String = "",
     val chatAdapter: ChatAdapterConfig = ChatAdapterConfig(),
+    val imageAdapter: ImageAdapterConfig = ImageAdapterConfig(),
     val videoAdapter: VideoAdapterConfig = VideoAdapterConfig(),
     val preferWebMode: Boolean = true,
     val updatedAtEpochMs: Long = System.currentTimeMillis()
 ) {
+    val effectiveProviderTitle: String
+        get() = providerTitle.ifBlank { name }
+
     val effectiveChatPageUrl: String
         get() = chatPageUrl.ifBlank { baseUrl }
+
+    val effectiveImagePageUrl: String
+        get() = imagePageUrl.ifBlank { baseUrl }
 
     val effectiveVideoPageUrl: String
         get() = videoPageUrl.ifBlank { baseUrl }
 
     fun activeCookieCount(nowEpochSec: Long = System.currentTimeMillis() / 1000L): Int =
         cookies.count { !it.isExpired(nowEpochSec) }
+
+    fun hasRequiredCookie(nowEpochSec: Long = System.currentTimeMillis() / 1000L): Boolean {
+        val req = requiredCookieName.trim().lowercase()
+        if (req.isEmpty()) return activeCookieCount(nowEpochSec) > 0
+        return cookies.any { !it.isExpired(nowEpochSec) && it.name.lowercase().startsWith(req) }
+    }
 }
+
+enum class StudioKind(val label: String) {
+    CHAT("Chat"),
+    IMAGE("Photo"),
+    VIDEO("Video")
+}
+
+data class StudioFeedItem(
+    val id: String = UUID.randomUUID().toString(),
+    val sessionId: String,
+    val providerKey: String,
+    val kind: StudioKind,
+    val prompt: String,
+    val model: String = "",
+    val status: String = "pending", // pending | running | completed | failed | canceled
+    val progressLabel: String = "",
+    val textContent: String = "",
+    val accountUsed: String = "",
+    val remoteJobId: String? = null,
+    val remoteMediaUrl: String? = null,
+    val localFilePath: String? = null,
+    val errorMessage: String? = null,
+    val httpStatus: Int? = null,
+    val latencyMs: Long? = null,
+    val rawDebug: String? = null,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
 
 data class ChatMessage(
     val id: String = UUID.randomUUID().toString(),
     val sessionId: String,
-    val role: String, // "user" | "assistant" | "system" | "error"
+    val role: String,
     val content: String,
     val model: String = "",
     val timestampMs: Long = System.currentTimeMillis(),
@@ -149,7 +216,7 @@ data class VideoGenerationItem(
     val model: String,
     val aspectRatio: String = "16:9",
     val durationSec: Int = 5,
-    val status: String = "pending", // pending | submitting | polling | downloading | completed | failed | canceled
+    val status: String = "pending",
     val progressLabel: String = "",
     val remoteJobId: String? = null,
     val remoteVideoUrl: String? = null,
@@ -164,6 +231,7 @@ data class DetectedWebMedia(
     val mimeType: String = "video/mp4",
     val label: String = "",
     val isBlob: Boolean = false,
+    val isImage: Boolean = false,
     val detectedAtMs: Long = System.currentTimeMillis()
 )
 
@@ -175,6 +243,7 @@ data class DiagnosticReport(
     val contentType: String = "",
     val cookiesSentCount: Int = 0,
     val cookieNamesSent: List<String> = emptyList(),
+    val missingRequiredCookie: String? = null,
     val redirectedTo: String? = null,
     val looksLikeLoginWall: Boolean = false,
     val looksLikeChallenge: Boolean = false,
@@ -189,4 +258,9 @@ data class ParsedCurlRequest(
     val cookies: List<ParsedCookie> = emptyList(),
     val body: String? = null,
     val warnings: List<String> = emptyList()
+)
+
+data class BulkCookieEntry(
+    val name: String,
+    val rawCookie: String
 )

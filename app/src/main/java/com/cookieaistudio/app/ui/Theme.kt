@@ -5,23 +5,33 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-val BgDark = Color(0xFF0B0F19)
-val SurfaceDark = Color(0xFF131926)
-val SurfaceElevated = Color(0xFF1B2436)
-val BorderSubtle = Color(0xFF28344B)
-val AccentCyan = Color(0xFF38BDF8)
-val AccentPurple = Color(0xFFA78BFA)
-val AccentGreen = Color(0xFF34D399)
-val AccentAmber = Color(0xFFFBBF24)
+// Warm-dark charcoal + peach palette matching the user's reference screenshot
+val BgDark = Color(0xFF0F0D0B)
+val SurfaceDark = Color(0xFF191614)
+val SurfaceElevated = Color(0xFF221E1A)
+val InputBg = Color(0xFF13110F)
+val BorderSubtle = Color(0xFF352F29)
+
+val AccentPeach = Color(0xFFE7AE82)
+val AccentPeachText = Color(0xFF1A120C)
+val AccentAmberSoft = Color(0xFFD9A773)
+val AccentGreen = Color(0xFF4ADE80)
 val AccentRed = Color(0xFFF87171)
-val TextPrimary = Color(0xFFE2E8F0)
-val TextSecondary = Color(0xFF94A3B8)
+
+// Backwards-compatible aliases used by existing components
+val AccentCyan = AccentPeach
+val AccentPurple = AccentAmberSoft
+val AccentAmber = AccentAmberSoft
+
+val TextPrimary = Color(0xFFF4F0EC)
+val TextSecondary = Color(0xFF9C9187)
+val TextMuted = Color(0xFF736960)
 
 private val AppDarkColors = darkColorScheme(
-    primary = AccentCyan,
-    onPrimary = Color(0xFF04131E),
-    secondary = AccentPurple,
-    onSecondary = Color(0xFF130B24),
+    primary = AccentPeach,
+    onPrimary = AccentPeachText,
+    secondary = AccentAmberSoft,
+    onSecondary = AccentPeachText,
     tertiary = AccentGreen,
     background = BgDark,
     onBackground = TextPrimary,
@@ -31,7 +41,7 @@ private val AppDarkColors = darkColorScheme(
     onSurfaceVariant = TextSecondary,
     outline = BorderSubtle,
     error = AccentRed,
-    onError = Color(0xFF2A0909)
+    onError = Color(0xFF240909)
 )
 
 @Composable

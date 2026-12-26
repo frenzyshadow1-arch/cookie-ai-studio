@@ -4,6 +4,7 @@ import android.content.Context
 import com.cookieaistudio.app.core.ChatMessage
 import com.cookieaistudio.app.core.Presets
 import com.cookieaistudio.app.core.SiteSession
+import com.cookieaistudio.app.core.StudioFeedItem
 import com.cookieaistudio.app.core.VideoGenerationItem
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
@@ -26,14 +27,27 @@ class SessionRepository(
     }
 
     fun saveSessions(sessions: List<SiteSession>) {
-        val json = gson.toJson(sessions)
-        prefs.edit().putString(KEY_SESSIONS, cryptoBox.encrypt(json)).apply()
+        prefs.edit().putString(KEY_SESSIONS, cryptoBox.encrypt(gson.toJson(sessions))).apply()
     }
 
     fun loadActiveSessionId(): String? = prefs.getString(KEY_ACTIVE_SESSION, null)
 
     fun saveActiveSessionId(id: String?) {
         prefs.edit().putString(KEY_ACTIVE_SESSION, id).apply()
+    }
+
+    fun loadStudioFeed(): List<StudioFeedItem> {
+        val raw = prefs.getString(KEY_STUDIO_FEED, null) ?: return emptyList()
+        val decoded = cryptoBox.decrypt(raw) ?: return emptyList()
+        return runCatching {
+            val type = object : TypeToken<List<StudioFeedItem>>() {}.type
+            gson.fromJson<List<StudioFeedItem>>(decoded, type).orEmpty()
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveStudioFeed(items: List<StudioFeedItem>) {
+        val trimmed = if (items.size > 150) items.takeLast(150) else items
+        prefs.edit().putString(KEY_STUDIO_FEED, cryptoBox.encrypt(gson.toJson(trimmed))).apply()
     }
 
     fun loadMessages(): List<ChatMessage> {
@@ -72,6 +86,7 @@ class SessionRepository(
         private const val PREFS_NAME = "cookie_ai_studio_vault"
         private const val KEY_SESSIONS = "sessions_enc"
         private const val KEY_ACTIVE_SESSION = "active_session_id"
+        private const val KEY_STUDIO_FEED = "studio_feed_enc"
         private const val KEY_MESSAGES = "messages_enc"
         private const val KEY_VIDEOS = "videos_enc"
     }

@@ -13,7 +13,7 @@ class VideoStorage(private val context: Context) {
     fun saveBytes(id: String, bytes: ByteArray, extension: String = "mp4"): File {
         val safeExt = extension.lowercase().replace(Regex("[^a-z0-9]"), "").ifBlank { "mp4" }
         val safeId = id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-        val file = File(videosDir, "vid_${safeId}_${System.currentTimeMillis()}.$safeExt")
+        val file = File(videosDir, "media_${safeId}_${System.currentTimeMillis()}.$safeExt")
         file.writeBytes(bytes)
         return file
     }
@@ -21,7 +21,7 @@ class VideoStorage(private val context: Context) {
     fun createFileForStream(id: String, extension: String = "mp4"): File {
         val safeExt = extension.lowercase().replace(Regex("[^a-z0-9]"), "").ifBlank { "mp4" }
         val safeId = id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-        return File(videosDir, "vid_${safeId}_${System.currentTimeMillis()}.$safeExt")
+        return File(videosDir, "media_${safeId}_${System.currentTimeMillis()}.$safeExt")
     }
 
     fun getShareUri(file: File): Uri {
@@ -30,6 +30,16 @@ class VideoStorage(private val context: Context) {
             "${context.packageName}.fileprovider",
             file
         )
+    }
+
+    fun guessMimeType(file: File): String = when (file.extension.lowercase()) {
+        "png" -> "image/png"
+        "jpg", "jpeg" -> "image/jpeg"
+        "webp" -> "image/webp"
+        "gif" -> "image/gif"
+        "webm" -> "video/webm"
+        "mov" -> "video/quicktime"
+        else -> "video/mp4"
     }
 
     fun deleteFile(path: String?) {
