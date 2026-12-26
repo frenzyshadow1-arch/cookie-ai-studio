@@ -1,0 +1,4 @@
+-keep class com.cookieaistudio.app.core.** { *; }
+-keepattributes Signature
+-keepattributes *Annotation*
+-keep class com.google.gson.** { *; }

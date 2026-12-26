@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Cookie circle with bite -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M54,28 A26,26 0 1,0 80,54 A10,10 0 0,1 68,42 A10,10 0 0,1 54,28 Z" />
+    <!-- Spark / play triangle inside -->
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M48,44 L66,54 L48,64 Z" />
+    <!-- Accent dots -->
+    <path
+        android:fillColor="#A78BFA"
+        android:pathData="M39,40 A3,3 0 1,0 39,46 A3,3 0 1,0 39,40 Z" />
+    <path
+        android:fillColor="#A78BFA"
+        android:pathData="M41,66 A2.5,2.5 0 1,0 41,71 A2.5,2.5 0 1,0 41,66 Z" />
+    <path
+        android:fillColor="#34D399"
+        android:pathData="M71,36 A3.5,3.5 0 1,0 71,43 A3.5,3.5 0 1,0 71,36 Z" />
+</vector>
